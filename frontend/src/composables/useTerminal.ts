@@ -161,9 +161,10 @@ export function useTerminal() {
   // is considered finished.
   const momentumDecay = 0.94;
   const momentumMinVelocity = 0.02;
-  // px/ms. A page flick needs a real flick, unlike momentum, which continues a
-  // drag that is still moving: a slow drag through a pager is not a page.
-  const pageFlickMinVelocity = 0.5;
+  // Paging (see scrollTargetFor): at most one page key per pageDebounceMs while
+  // the finger moves; the travel left over goes out when the finger lifts.
+  const pageDebounceMs = 150;
+  let pageTimer: ReturnType<typeof setTimeout> | null = null;
   // A finger that rested before lifting is a drag, not a flick.
   const flickMaxIdleMs = 100;
 
@@ -820,8 +821,10 @@ export function useTerminal() {
       t.modes.mouseTrackingMode as MouseTracking,
     );
     if (target === "backlog") return scrollPixels(dy);
-    // A paging program moves on release, not during the drag: see flickPages.
-    if (target === "pages") return false;
+    if (target === "pages") {
+      pageDrag(dy);
+      return false;
+    }
     sendWheel(dy);
     // A program is free to ignore the scroll, and there is no way to ask
     // whether it did, so a flick coasts its full decay rather than stopping on
@@ -829,14 +832,36 @@ export function useTerminal() {
     return true;
   }
 
-  // flickPages turns a flick into one page key, in the direction it was moving:
-  // PageDown for a flick up (toward newer output), PageUp for one down. For a
-  // full-screen program that did not ask for mouse input, which would otherwise
-  // reach it as arrow keys (prompt history in Claude Code, cursor moves in
-  // vim). A slow drag sends nothing: only a deliberate flick is a page.
-  function flickPages() {
-    if (Math.abs(velocity) < pageFlickMinVelocity) return;
-    send(velocity > 0 ? "\x1b[6~" : "\x1b[5~");
+  // pageDrag accumulates a drag on a full-screen program that did not ask for
+  // mouse input. Such a program would otherwise get a wheel as arrow keys:
+  // prompt history in Claude Code, cursor moves in vim. The first move opens a
+  // window; when it closes, one page key goes out for each screenful travelled
+  // so far, in the direction of the drag. Two-finger swipes are too short to
+  // flick, so this pages on distance, not speed.
+  function pageDrag(dy: number) {
+    touchAccum += dy;
+    if (pageTimer === null) pageTimer = setTimeout(pageFire, pageDebounceMs);
+  }
+
+  // pageFire sends the page keys for the travel accumulated so far, and keeps
+  // the rest for the next window. Capped per call, so one huge drag cannot
+  // flood the program.
+  function pageFire() {
+    pageTimer = null;
+    const t = term.value;
+    const page = t ? rowHeight() * t.rows : 0;
+    if (!t || page <= 0) return;
+    const pages = Math.trunc(touchAccum / page);
+    if (pages === 0) return;
+    touchAccum -= pages * page;
+    const key = pages > 0 ? "\x1b[6~" : "\x1b[5~"; // PageDown, PageUp
+    for (let i = 0; i < Math.min(Math.abs(pages), 3); i++) send(key);
+  }
+
+  function clearPageTimer() {
+    if (pageTimer === null) return;
+    clearTimeout(pageTimer);
+    pageTimer = null;
   }
 
   // pagedTarget reports whether the drag belongs to a program that pages: see
@@ -968,7 +993,8 @@ export function useTerminal() {
     touching = false;
     if (e.timeStamp - lastMoveAt > flickMaxIdleMs) velocity = 0;
     if (pagedTarget()) {
-      flickPages();
+      clearPageTimer();
+      pageFire();
       return;
     }
     startMomentum();
@@ -979,6 +1005,7 @@ export function useTerminal() {
     if (e.pointerId !== pointerId) return;
     pointerId = null;
     touching = false;
+    clearPageTimer();
     stopMomentum();
   }
 
@@ -1086,6 +1113,7 @@ export function useTerminal() {
 
   function dispose() {
     disposed = true;
+    clearPageTimer();
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
