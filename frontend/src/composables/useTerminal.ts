@@ -161,6 +161,9 @@ export function useTerminal() {
   // is considered finished.
   const momentumDecay = 0.94;
   const momentumMinVelocity = 0.02;
+  // px/ms. A page flick needs a real flick, unlike momentum, which continues a
+  // drag that is still moving: a slow drag through a pager is not a page.
+  const pageFlickMinVelocity = 0.5;
   // A finger that rested before lifting is a drag, not a flick.
   const flickMaxIdleMs = 100;
 
@@ -817,7 +820,8 @@ export function useTerminal() {
       t.modes.mouseTrackingMode as MouseTracking,
     );
     if (target === "backlog") return scrollPixels(dy);
-    if (target === "pages") return scrollPages(dy);
+    // A paging program moves on release, not during the drag: see flickPages.
+    if (target === "pages") return false;
     sendWheel(dy);
     // A program is free to ignore the scroll, and there is no way to ask
     // whether it did, so a flick coasts its full decay rather than stopping on
@@ -825,25 +829,27 @@ export function useTerminal() {
     return true;
   }
 
-  // scrollPages drives a full-screen program that did not ask for mouse input,
-  // with the keys it uses for paging: PageDown for a drag up (toward newer
-  // output), PageUp for a drag down, one key per screenful of travel. xterm
-  // would turn a wheel into arrow keys here, and arrows are prompt history in
-  // Claude Code and cursor moves in vim. Shares touchAccum with scrollPixels;
-  // the accumulator is reset when a gesture starts.
-  function scrollPages(dy: number): boolean {
+  // flickPages turns a flick into one page key, in the direction it was moving:
+  // PageDown for a flick up (toward newer output), PageUp for one down. For a
+  // full-screen program that did not ask for mouse input, which would otherwise
+  // reach it as arrow keys (prompt history in Claude Code, cursor moves in
+  // vim). A slow drag sends nothing: only a deliberate flick is a page.
+  function flickPages() {
+    if (Math.abs(velocity) < pageFlickMinVelocity) return;
+    send(velocity > 0 ? "\x1b[6~" : "\x1b[5~");
+  }
+
+  // pagedTarget reports whether the drag belongs to a program that pages: see
+  // scrollTargetFor, which decides the same question for scrollBy.
+  function pagedTarget(): boolean {
     const t = term.value;
-    const pitch = rowHeight();
-    if (!t || pitch <= 0) return false;
-    touchAccum += dy;
-    const page = pitch * t.rows;
-    const pages = Math.trunc(touchAccum / page);
-    if (pages === 0) return true;
-    touchAccum -= pages * page;
-    const key = pages > 0 ? "\x1b[6~" : "\x1b[5~";
-    // A long flick would otherwise send dozens of keys in one frame.
-    for (let i = 0; i < Math.min(Math.abs(pages), 3); i++) send(key);
-    return true;
+    return (
+      !!t &&
+      scrollTargetFor(
+        t.buffer.active.type,
+        t.modes.mouseTrackingMode as MouseTracking,
+      ) === "pages"
+    );
   }
 
   // sendWheel hands the drag to xterm as a wheel event, which is the road the
@@ -961,6 +967,10 @@ export function useTerminal() {
     if (!touching) return;
     touching = false;
     if (e.timeStamp - lastMoveAt > flickMaxIdleMs) velocity = 0;
+    if (pagedTarget()) {
+      flickPages();
+      return;
+    }
     startMomentum();
   }
 
