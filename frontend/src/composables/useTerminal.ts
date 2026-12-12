@@ -817,10 +817,32 @@ export function useTerminal() {
       t.modes.mouseTrackingMode as MouseTracking,
     );
     if (target === "backlog") return scrollPixels(dy);
+    if (target === "pages") return scrollPages(dy);
     sendWheel(dy);
     // A program is free to ignore the scroll, and there is no way to ask
     // whether it did, so a flick coasts its full decay rather than stopping on
     // a signal we cannot read.
+    return true;
+  }
+
+  // scrollPages drives a full-screen program that did not ask for mouse input,
+  // with the keys it uses for paging: PageDown for a drag up (toward newer
+  // output), PageUp for a drag down, one key per screenful of travel. xterm
+  // would turn a wheel into arrow keys here, and arrows are prompt history in
+  // Claude Code and cursor moves in vim. Shares touchAccum with scrollPixels;
+  // the accumulator is reset when a gesture starts.
+  function scrollPages(dy: number): boolean {
+    const t = term.value;
+    const pitch = rowHeight();
+    if (!t || pitch <= 0) return false;
+    touchAccum += dy;
+    const page = pitch * t.rows;
+    const pages = Math.trunc(touchAccum / page);
+    if (pages === 0) return true;
+    touchAccum -= pages * page;
+    const key = pages > 0 ? "\x1b[6~" : "\x1b[5~";
+    // A long flick would otherwise send dozens of keys in one frame.
+    for (let i = 0; i < Math.min(Math.abs(pages), 3); i++) send(key);
     return true;
   }
 

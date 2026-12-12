@@ -10,25 +10,29 @@ export type BufferType = 'normal' | 'alternate'
 
 export type ScrollTarget =
   | 'backlog' // move the terminal's own scrollback
-  | 'application' // deliver the scroll to the program as input
+  | 'application' // deliver the scroll to the program as a mouse report
+  | 'pages' // page the program's own view with PageUp and PageDown
 
 /**
  * scrollTargetFor decides which of the two a scroll belongs to, from the state
  * xterm exposes publicly. It follows what xterm's own wheel handler does:
  *
- *  - The alternate screen has no scrollback to move. Scrolling it means telling
- *    the program to scroll, which is what less, htop and vim expect and what
- *    every native terminal does.
+ *  - The alternate screen has no scrollback to move. A program that asked for
+ *    mouse tracking wants the scroll as a mouse report, and one that did not
+ *    gets PageUp and PageDown: a wheel would reach it as arrow keys, which move
+ *    a prompt's history (Claude Code) or a vim cursor, not its view. x10 counts
+ *    as not asking, since it reports button presses only.
  *  - A program that asked for mouse tracking wants the scroll as a mouse
- *    report, whichever screen it draws on — x10 excepted, which reports button
- *    presses only and has nothing to say about a wheel.
+ *    report, whichever screen it draws on.
  *  - Everything else is a shell with a backlog, where scrolling is ours.
  */
 export function scrollTargetFor(
   buffer: BufferType,
   mouse: MouseTracking
 ): ScrollTarget {
-  if (buffer === 'alternate') return 'application'
+  if (buffer === 'alternate') {
+    return mouse === 'none' || mouse === 'x10' ? 'pages' : 'application'
+  }
   if (mouse === 'none' || mouse === 'x10') return 'backlog'
   return 'application'
 }

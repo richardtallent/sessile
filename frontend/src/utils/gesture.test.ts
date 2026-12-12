@@ -26,16 +26,17 @@ describe('scrollTargetFor', () => {
     [
       'alternate',
       'none',
-      'application',
-      'the alternate screen has no scrollback: less and vim scroll themselves',
+      'pages',
+      'no mouse input asked for: PageUp and PageDown, not arrow keys',
     ],
+    ['alternate', 'x10', 'pages', 'x10 has no wheel reports, so the same'],
     [
       'alternate',
-      'x10',
+      'vt200',
       'application',
-      'still the alternate screen, whatever the mouse mode',
+      'a program that asked for mouse input gets the wheel as a report',
     ],
-    ['alternate', 'any', 'application', 'both reasons at once'],
+    ['alternate', 'any', 'application', 'as above, any-event protocol'],
   ]
 
   for (const [buffer, mouse, want, why] of cases) {
