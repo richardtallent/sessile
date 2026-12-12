@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   scrollTargetFor,
+  selectionSpan,
   type BufferType,
   type MouseTracking,
   type ScrollTarget,
@@ -43,4 +44,33 @@ describe('scrollTargetFor', () => {
       expect(scrollTargetFor(buffer, mouse)).toBe(want)
     })
   }
+})
+
+describe('selectionSpan', () => {
+  const cols = 10
+
+  it('selects a single cell when both ends are the same', () => {
+    expect(selectionSpan({ col: 3, row: 2 }, { col: 3, row: 2 }, cols)).toEqual({
+      col: 3,
+      row: 2,
+      length: 1,
+    })
+  })
+
+  it('runs across a line break in reading order', () => {
+    // (8,1) to (1,2): (8,1), (9,1), then (0,2), (1,2) on the next row.
+    expect(selectionSpan({ col: 8, row: 1 }, { col: 1, row: 2 }, cols)).toEqual({
+      col: 8,
+      row: 1,
+      length: 4,
+    })
+  })
+
+  it('selects backwards when the finger is dragged above the anchor', () => {
+    expect(selectionSpan({ col: 1, row: 2 }, { col: 8, row: 1 }, cols)).toEqual({
+      col: 8,
+      row: 1,
+      length: 4,
+    })
+  })
 })

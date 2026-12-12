@@ -5,7 +5,12 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { applyUnicodeVersion } from "@/utils/unicode";
-import { scrollTargetFor, type MouseTracking } from "@/utils/gesture";
+import {
+  scrollTargetFor,
+  selectionSpan,
+  type Cell,
+  type MouseTracking,
+} from "@/utils/gesture";
 import { useUiStore } from "@/stores/ui";
 import { loadSymbolFont, symbolFontFamilies } from "@/utils/fonts";
 import { planReconnect, type ConnStatus } from "@/utils/reconnect";
@@ -153,6 +158,15 @@ export function useTerminal() {
   let touchLastY = 0;
   let touchLastX = 0;
   let touchAccum = 0; // sub-line remainder in px, so drags track the finger 1:1
+  // Hold to select (issue #133): a finger that comes down and stays within
+  // holdSlopPx of its landing point for holdSelectMs selects the text under it,
+  // instead of scrolling. A finger that moves first scrolls, as before. Only
+  // touch holds; a pen scrolls at once.
+  const holdSelectMs = 500;
+  const holdSlopPx = 8;
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  // Where a held finger started the selection; null while the gesture scrolls.
+  let selectAnchor: Cell | null = null;
   let velocity = 0; // px/ms, smoothed — drives the flick momentum
   let lastMoveAt = 0;
   let momentumFrame: number | null = null;
@@ -916,11 +930,68 @@ export function useTerminal() {
     velocity = 0;
     lastMoveAt = e.timeStamp;
     touching = true;
+    if (e.pointerType === "touch") {
+      holdTimer = setTimeout(beginSelection, holdSelectMs);
+    }
+  }
+
+  // beginSelection runs when a hold completes: the cell under the finger is the
+  // anchor, and the selection starts there and is extended by the drag.
+  function beginSelection() {
+    holdTimer = null;
+    const anchor = cellAt(touchLastX, touchLastY);
+    if (!anchor) return;
+    selectAnchor = anchor;
+    selecting = true; // so onSelectionMouseUp copies it on lift, as for a mouse
+    extendSelection(touchLastX, touchLastY);
+  }
+
+  // extendSelection selects from the anchor to the cell under (x, y).
+  function extendSelection(x: number, y: number) {
+    const t = term.value;
+    const cur = cellAt(x, y);
+    if (!t || !selectAnchor || !cur) return;
+    const span = selectionSpan(selectAnchor, cur, t.cols);
+    t.select(span.col, span.row, span.length);
+  }
+
+  // cellAt maps a point on screen to the buffer cell under it. The row is
+  // absolute, as term.select() takes it, so a selection can run into lines that
+  // are scrolled out of view. Points off the screen clamp to its edge.
+  function cellAt(x: number, y: number): Cell | null {
+    const t = term.value;
+    const screen = t?.element?.querySelector<HTMLElement>(".xterm-screen");
+    if (!t || !screen) return null;
+    const box = screen.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return null;
+    const col = Math.floor(((x - box.left) / box.width) * t.cols);
+    const row = Math.floor(((y - box.top) / box.height) * t.rows);
+    return {
+      col: Math.min(Math.max(col, 0), t.cols - 1),
+      row: Math.min(Math.max(row, 0), t.rows - 1) + t.buffer.active.viewportY,
+    };
+  }
+
+  function clearHold() {
+    if (holdTimer === null) return;
+    clearTimeout(holdTimer);
+    holdTimer = null;
   }
 
   function onPointerMove(e: PointerEvent) {
     if (e.pointerType === "mouse" || e.pointerId !== pointerId) return;
     if (!touching) return;
+    if (selectAnchor) {
+      extendSelection(e.clientX, e.clientY);
+      return;
+    }
+    if (holdTimer !== null) {
+      // Still inside the slop: the finger is holding, not moving. Past it, the
+      // hold is off and the drag scrolls from where the finger came down.
+      const moved = Math.hypot(e.clientX - touchLastX, e.clientY - touchLastY);
+      if (moved <= holdSlopPx) return;
+      clearHold();
+    }
     const dy = touchLastY - e.clientY;
     touchLastY = e.clientY;
     touchLastX = e.clientX;
@@ -938,6 +1009,13 @@ export function useTerminal() {
     pointerId = null;
     if (!touching) return;
     touching = false;
+    clearHold();
+    if (selectAnchor) {
+      // The lift ends a selection; with copy-on-select on, it is copied here.
+      selectAnchor = null;
+      onSelectionMouseUp();
+      return;
+    }
     if (e.timeStamp - lastMoveAt > flickMaxIdleMs) velocity = 0;
     startMomentum();
   }
@@ -947,6 +1025,9 @@ export function useTerminal() {
     if (e.pointerId !== pointerId) return;
     pointerId = null;
     touching = false;
+    clearHold();
+    selectAnchor = null;
+    selecting = false; // a cancelled gesture copies nothing
     stopMomentum();
   }
 
@@ -1054,6 +1135,7 @@ export function useTerminal() {
 
   function dispose() {
     disposed = true;
+    clearHold();
     if (reconnectTimer) {
       clearTimeout(reconnectTimer);
       reconnectTimer = null;

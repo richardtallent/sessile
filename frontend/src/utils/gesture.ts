@@ -32,3 +32,24 @@ export function scrollTargetFor(
   if (mouse === 'none' || mouse === 'x10') return 'backlog'
   return 'application'
 }
+
+/** A cell in the buffer: `row` is absolute, as term.select() takes it. */
+export interface Cell {
+  col: number
+  row: number
+}
+
+/**
+ * selectionSpan turns two cells into the arguments for term.select(): the
+ * selection runs in reading order from the earlier cell to the later one, both
+ * included. Dragging back past the anchor therefore selects backwards.
+ */
+export function selectionSpan(
+  a: Cell,
+  b: Cell,
+  cols: number
+): { col: number; row: number; length: number } {
+  const first = Math.min(a.row * cols + a.col, b.row * cols + b.col)
+  const last = Math.max(a.row * cols + a.col, b.row * cols + b.col)
+  return { col: first % cols, row: Math.floor(first / cols), length: last - first + 1 }
+}
